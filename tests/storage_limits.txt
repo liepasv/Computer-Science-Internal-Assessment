@@ -1,0 +1,48 @@
+Measured 2026-11-30 by tools/measure_storage.js on http://localhost:8795
+A session = 30 questions of a built-in bank. A wrong answer also stores short pieces
+of the question and of two options, so it needs more room than a right one.
+"Largest possible" = the 30 questions whose wrong answers need the most room, all
+answered wrongly; no session of that bank can need more. The app keeps at most
+100 sessions for one profile.
+
+Chromium 158.0.8127.36
+  localStorage accepts 5,242,880 characters for this site
+  English bank (221 questions), one session:
+    all right, 20 random sessions: 2,220 to 2,232 characters
+    all wrong, 20 random sessions: 7,223 to 7,986 characters (median 7,524)
+    all wrong, largest possible:   10,374 characters
+  Lithuanian bank (221 questions), one session:
+    all right, 20 random sessions: 2,218 to 2,234 characters
+    all wrong, 20 random sessions: 7,116 to 8,271 characters (median 7,595)
+    all wrong, largest possible:   10,642 characters
+  100 sessions of the median all-wrong size: 759,500 characters = 14.5% of the limit
+  100 sessions of the largest possible size: 1,064,200 characters = 20.3% of the limit
+  profiles with 100 largest possible sessions that fit: 4
+
+Firefox 155.0
+  localStorage accepts 5,242,880 characters for this site
+  English bank (221 questions), one session:
+    all right, 20 random sessions: 2,217 to 2,232 characters
+    all wrong, 20 random sessions: 7,064 to 7,821 characters (median 7,623)
+    all wrong, largest possible:   10,376 characters
+  Lithuanian bank (221 questions), one session:
+    all right, 20 random sessions: 2,220 to 2,230 characters
+    all wrong, 20 random sessions: 7,176 to 8,347 characters (median 7,519)
+    all wrong, largest possible:   10,642 characters
+  100 sessions of the median all-wrong size: 762,300 characters = 14.5% of the limit
+  100 sessions of the largest possible size: 1,064,200 characters = 20.3% of the limit
+  profiles with 100 largest possible sessions that fit: 4
+
+WebKit 26.6
+  localStorage accepts 5,242,880 characters for this site
+  English bank (221 questions), one session:
+    all right, 20 random sessions: 2,220 to 2,232 characters
+    all wrong, 20 random sessions: 7,139 to 8,077 characters (median 7,539)
+    all wrong, largest possible:   10,376 characters
+  Lithuanian bank (221 questions), one session:
+    all right, 20 random sessions: 2,219 to 2,229 characters
+    all wrong, 20 random sessions: 7,075 to 8,087 characters (median 7,740)
+    all wrong, largest possible:   10,642 characters
+  100 sessions of the median all-wrong size: 774,000 characters = 14.8% of the limit
+  100 sessions of the largest possible size: 1,064,200 characters = 20.3% of the limit
+  profiles with 100 largest possible sessions that fit: 4

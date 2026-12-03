@@ -1,23 +1,42 @@
 // ============================================================
-// run_tests.js — runs every test and saves the results
+// run_tests.js — runs every test in three browsers and saves the results
 //
-//   node tests/run_tests.js            (needs the playwright package)
+//   npm install                                        (once: installs Playwright)
+//   npx playwright install chromium firefox webkit     (once: downloads the browsers)
+//   npm test                                           (or: node tests/run_tests.js)
 //
+//   node tests/run_tests.js firefox        runs one browser only (a partial run:
+//                                          it prints its results but leaves
+//                                          tests/results.json as it was)
+//
+// For each browser it:
 // 1. Serves the project folder over http, as a user would.
 // 2. Opens tests/test.html, which runs the structural tests.
 // 3. Runs the functional (black-box) tests: each one drives the
 //    real interface with clicks, key presses and file uploads,
 //    without calling the app's functions.
-// 4. Writes tests/results.json and prints a summary.
+// Then it writes tests/results.json (every result and every time
+// measured, with the browser versions and the computer) and prints
+// a summary.
 // ============================================================
 
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { chromium } = require("playwright");
+const url = require("url");
+const playwright = require("playwright");
 
-const PROJECT = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve(__dirname, "..");
+// The three browser engines. WebKit is the engine of Safari; Chromium
+// is the engine of Chrome and Edge.
+const ENGINES = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+
+const args = process.argv.slice(2);
+const chosen = args.filter(function (a) { return ENGINES[a]; });
+const engines = chosen.length > 0 ? chosen : Object.keys(ENGINES);
+const projectArg = args.filter(function (a) { return !ENGINES[a] && !a.startsWith("--"); })[0];
+
+const PROJECT = projectArg ? path.resolve(projectArg) : path.resolve(__dirname, "..");
 const DATA = path.join(__dirname, "data");
 const PORT = 8790;
 
@@ -37,10 +56,17 @@ function serve(root, port) {
     return new Promise(function (done) { server.listen(port, function () { done(server); }); });
 }
 
-const functional = [];
+let functional = [];      // results of the browser being tested
+let measurements = {};    // every time measured in that browser
 function record(id, criterion, test, expected, actual, pass) {
     functional.push({ id, criterion, test, expected, actual: String(actual), pass: !!pass });
     console.log((pass ? "PASS " : "FAIL ") + id + " — " + actual);
+}
+
+function median(values) {
+    const sorted = values.slice().sort(function (a, b) { return a - b; });
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 // ----- helpers that only use what a user can see or do -----
@@ -63,6 +89,27 @@ async function uploadBank(page, file) {
     return page.textContent("#load-status");
 }
 
+// Chooses another question file on a page that already shows one, and
+// waits until the message under the picker has changed
+async function chooseAnotherBank(page, file) {
+    const before = await page.textContent("#load-status");
+    await page.setInputFiles("#custom-csv-input", path.join(DATA, file));
+    await page.waitForFunction(function (old) { return document.getElementById("load-status").textContent !== old; },
+                               before, { timeout: 5000 }).catch(function () {});
+    return page.textContent("#load-status");
+}
+
+// Presses Tab until the wanted control has the keyboard focus, as a user
+// without a mouse would, and returns the number of presses (-1 if never)
+async function tabTo(page, selector) {
+    for (let presses = 1; presses <= 60; presses++) {
+        await page.keyboard.press("Tab");
+        const focused = await page.evaluate(function (sel) { return document.activeElement === document.querySelector(sel); }, selector);
+        if (focused) return presses;
+    }
+    return -1;
+}
+
 const progress = function (page) { return page.textContent("#question-progress"); };
 const scoreShown = async function (page) { return parseInt((await page.textContent("#score-display")).replace(/\D/g, "")); };
 
@@ -78,6 +125,20 @@ function loadKey(file) {
         key[f[1]] = { correct: parseInt(f[6]), difficulty: parseInt(f[7]), id: f[0] };
     });
     return key;
+}
+
+// What makes the question on screen different from every other one. The
+// text alone is not enough: several questions of the built-in bank ask
+// "What does this sign mean?" and differ only in their picture and options.
+async function questionIdentity(page) {
+    return page.evaluate(function () {
+        const image = document.getElementById("question-image");
+        const container = document.getElementById("question-image-container");
+        const shown = container && !container.classList.contains("hidden");
+        const options = Array.from(document.querySelectorAll("#answer-buttons button")).map(function (b) { return b.textContent; });
+        return [document.getElementById("question-text").textContent,
+                shown ? image.getAttribute("src") : "", options.join(" / ")].join(" | ");
+    });
 }
 
 async function currentQuestion(page, key) {
@@ -139,33 +200,32 @@ async function runFunctional(browser, base) {
     const texts = [];
     let lastLabel = "";
     for (let i = 0; i < 30; i++) {
-        texts.push(await page.textContent("#question-text"));
+        texts.push(await questionIdentity(page));
         lastLabel = await progress(page);
         await page.click("#answer-buttons button >> nth=0");
         await next(page);
     }
-    record("F3", "CfS 2", "Full session on the built-in bank; note every question", "30 questions, none repeated; \"Question 1 of 30\" … \"Question 30 of 30\"",
+    record("F3", "CfS 2", "Full session on the built-in bank; note the text, picture and options of every question", "30 questions, none repeated; \"Question 1 of 30\" … \"Question 30 of 30\"",
         texts.length + " questions, " + new Set(texts).size + " unique; \"" + firstLabel + "\" … \"" + lastLabel + "\"",
         texts.length === 30 && new Set(texts).size === 30 && firstLabel === "Question 1 of 30" && lastLabel === "Question 30 of 30");
 
-    // F4 — two sessions start differently
-    const firstFive = [];
-    for (let s = 0; s < 2; s++) {
-        await page.click("#restart-btn");
+    // F4 — the order is random. Two random sessions may start with the same
+    // question, so no single pair is expected to differ; instead 20 sessions
+    // are started and the number of different first questions is counted.
+    // With 221 questions a fair shuffle gives fewer than 10 different ones
+    // with a chance of 1.7 × 10^-13 (calculated in tools/random_test_odds.py).
+    await page.click("#restart-btn");
+    const firstQuestions = [];
+    for (let s = 0; s < 20; s++) {
         await page.click("#start-btn");
-        const five = [];
-        for (let i = 0; i < 5; i++) {
-            five.push(await page.textContent("#question-text"));
-            await page.click("#answer-buttons button >> nth=0");
-            await next(page);
-        }
-        firstFive.push(five);
-        await page.click("#quit-btn");
-        await page.waitForSelector("#screen-results:not(.hidden)");
+        firstQuestions.push(await questionIdentity(page));
+        await page.click("#quit-btn");              // nothing answered: straight back to the start screen
+        await page.waitForSelector("#screen-load:not(.hidden)");
     }
-    const samePositions = firstFive[0].filter(function (t, i) { return t === firstFive[1][i]; }).length;
-    record("F4", "CfS 2", "Start two sessions and compare their first five questions", "different order",
-        samePositions + " of 5 positions identical", samePositions < 5);
+    const differentFirst = new Set(firstQuestions).size;
+    record("F4", "CfS 2", "Start 20 sessions and note the first question of each",
+        "at least 10 different first questions; a fair shuffle gives fewer with a chance of 1.7 × 10⁻¹³, and no two sessions are required to differ",
+        differentFirst + " different first questions in 20 sessions", differentFirst >= 10);
     await page.close();
 
     // F5 — fewer than 30 questions available
@@ -244,22 +304,25 @@ async function runFunctional(browser, base) {
     await page.click("#start-btn");
     const wallStart = Date.now();
     const timerAtStart = (await page.textContent("#timer-display")).trim();
-    await page.waitForTimeout(7000);
     for (let i = 0; i < 10; i++) {
         const sq = await currentQuestion(page, smallKey);
         await answer(page, sq.correct);
         if (i === 9) break;
         await next(page);
     }
+    // The session is ended 7.75 s after it started: far from a whole second,
+    // so rounding down (7) and rounding to the nearest second (8) differ
+    await page.waitForTimeout(Math.max(0, 7750 - (Date.now() - wallStart)));
     await next(page);
     const wallSeconds = (Date.now() - wallStart) / 1000;
     const timedResults = await resultsText(page);
     const shownTime = (timedResults.match(/Time taken(\d+:\d\d)/) || [])[1];
     const shownSeconds = shownTime ? parseInt(shownTime.split(":")[0]) * 60 + parseInt(shownTime.split(":")[1]) : -1;
-    record("F10", "CfS 6", "Timer on: play small_10.csv for about 7 s, measured independently by the test script",
-        "timer starts at 0:00; reported time within 1 s of the measured time",
+    measurements.timerSeconds = { shown: shownSeconds, measured: Number(wallSeconds.toFixed(3)) };
+    record("F10", "CfS 6", "Timer on: play small_10.csv and end the session 7.75 s after the start, measured independently by the test script",
+        "timer starts at 0:00; reported time is the measured time to the nearest second (0:08)",
         "start " + timerAtStart + "; app " + shownTime + ", measured " + wallSeconds.toFixed(2) + " s",
-        timerAtStart === "0:00" && Math.abs(shownSeconds - wallSeconds) <= 1);
+        timerAtStart === "0:00" && shownSeconds === Math.round(wallSeconds));
     await page.click("#restart-btn");
     await page.uncheck("#timer-toggle");
     await page.click("#start-btn");
@@ -281,10 +344,15 @@ async function runFunctional(browser, base) {
     const correct = parseInt((r12.match(/Correct answers(\d+)/) || [])[1]);
     const incorrect = parseInt((r12.match(/Incorrect answers(\d+)/) || [])[1]);
     const rows = ["Easy", "Medium", "Hard"].map(function (d) { return (r12.match(new RegExp(d + "(\\d+/\\d+ \\(\\d+%\\))")) || [])[1]; });
+    // The three difficulty rows must add up to the totals shown above them
+    const rowSums = rows.reduce(function (sum, row) {
+        const parts = (row || "0/0").match(/(\d+)\/(\d+)/);
+        return [sum[0] + parseInt(parts[1]), sum[1] + parseInt(parts[2])];
+    }, [0, 0]);
     record("F12", "CfS 7", "Complete a session (every third answer wrong) and read the results screen",
-        "total score; correct + incorrect = 30; correct/total and % for each difficulty",
+        "total score; correct + incorrect = 30; correct/total and % for each difficulty, adding up to the totals",
         "score " + grab(r12).replace(/^(\d+)\/(\d+)\/(\d+)$/, "$1 of $2 ($3%)") + "; correct " + correct + " + incorrect " + incorrect + "; Easy " + rows[0] + ", Medium " + rows[1] + ", Hard " + rows[2],
-        correct + incorrect === 30 && rows.every(Boolean) && grab(r12) !== "");
+        correct + incorrect === 30 && rows.every(Boolean) && grab(r12) !== "" && rowSums[0] === correct && rowSums[1] === 30);
 
     // F13 — restart without reload
     await page.evaluate(function () { window.__notReloaded = true; });
@@ -298,28 +366,42 @@ async function runFunctional(browser, base) {
         r13[0] === "Question 1 of 30" && r13[1] === 0 && r13[2] === "0:00" && r13[3]);
     await page.close();
 
-    // F14 — performance with 500 questions
-    page = await openApp(browser, base);
-    await page.click("#mode-custom");
-    const t0 = Date.now();
-    await page.setInputFiles("#custom-csv-input", path.join(DATA, "valid_500.csv"));
-    await page.waitForFunction(function () { return document.getElementById("load-status").textContent.includes("500"); });
-    const loadMs = Date.now() - t0;
+    // F14 — performance with 500 questions. One measurement could be lucky,
+    // so the bank is loaded 10 times, each time in a newly opened page, and
+    // 30 answers are marked. The test passes only if the slowest of them is
+    // inside the limit; every value goes into tests/results.json.
+    const loadTimes = [];
+    for (let run = 0; run < 10; run++) {
+        if (run > 0) await page.close();
+        page = await openApp(browser, base);
+        await page.click("#mode-custom");
+        const t0 = Date.now();
+        await page.setInputFiles("#custom-csv-input", path.join(DATA, "valid_500.csv"));
+        await page.waitForFunction(function () { return document.getElementById("load-status").textContent.includes("500"); });
+        loadTimes.push(Date.now() - t0);          // from choosing the file to the message
+    }
     await page.click("#start-btn");
     const answerTimes = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 30; i++) {
+        // From the click to the moment the browser is ready to draw the feedback
         const ms = await page.evaluate(function () {
-            const t = performance.now();
-            document.querySelector("#answer-buttons button").click();
-            return performance.now() - t;
+            return new Promise(function (done) {
+                const t = performance.now();
+                document.querySelector("#answer-buttons button").click();
+                requestAnimationFrame(function () { done(performance.now() - t); });
+            });
         });
-        answerTimes.push(ms);
+        answerTimes.push(Number(ms.toFixed(1)));
         await next(page);
     }
-    const slowest = Math.max.apply(null, answerTimes);
-    record("F14", "Performance", "Upload valid_500.csv, then answer 10 questions", "loaded in under 2 s; each answer marked in under 0.2 s",
-        "loaded in " + loadMs + " ms (upload to message); slowest answer " + slowest.toFixed(1) + " ms",
-        loadMs < 2000 && slowest < 200);
+    measurements.loadMs = loadTimes;
+    measurements.answerMs = answerTimes;
+    const slowestLoad = Math.max.apply(null, loadTimes), slowestAnswer = Math.max.apply(null, answerTimes);
+    record("F14", "Performance", "Upload valid_500.csv 10 times, each in a newly opened page (time from choosing the file to the message); then mark 30 answers (time from the click until the feedback is ready to be drawn)",
+        "slowest load under 2 s; slowest answer under 0.2 s",
+        "load ×10: median " + median(loadTimes) + " ms, slowest " + slowestLoad + " ms; answer ×30: median " +
+            median(answerTimes).toFixed(1) + " ms, slowest " + slowestAnswer.toFixed(1) + " ms",
+        slowestLoad < 2000 && slowestAnswer < 200);
     await page.close();
 
     // F15 — usability, measured on the interface
@@ -363,7 +445,7 @@ async function runFunctional(browser, base) {
     // F17 — keyboard only
     page = await openApp(browser, base);
     await uploadBank(page, "fixed_30.csv");
-    await page.focus("#start-btn");
+    const tabsToStart = await tabTo(page, "#start-btn");
     await page.keyboard.press("Enter");
     for (let i = 0; i < 30; i++) {
         const kq = await currentQuestion(page, fixedKey);
@@ -371,19 +453,22 @@ async function runFunctional(browser, base) {
         await page.keyboard.press("Enter");
     }
     const keyboardResults = await resultsText(page);
-    await page.focus("#restart-btn");
+    const tabsToRestart = await tabTo(page, "#restart-btn");
     await page.keyboard.press("Enter");
     const backOnStart = await page.isVisible("#screen-load");
-    record("F17", "Accessibility", "Complete a session with the keyboard only (Enter on Start, A–D keys, Enter to continue, Enter on Start New Session)",
-        "no mouse needed; 60 of 60; back on the start screen",
-        "results \"" + grab(keyboardResults) + "\"; start screen shown again: " + backOnStart,
-        grab(keyboardResults) === "60/60/100" && backOnStart);
+    record("F17", "Accessibility", "Complete a session with the keyboard only (Tab to Start and Enter, A–D keys, Enter to continue, Tab to Start New Session and Enter)",
+        "both buttons reached with Tab; no mouse needed; 60 of 60; back on the start screen",
+        "Start reached with Tab: " + (tabsToStart > 0) + "; results \"" + grab(keyboardResults) + "\"; Start New Session reached with Tab: " + (tabsToRestart > 0) + "; start screen shown again: " + backOnStart,
+        tabsToStart > 0 && tabsToRestart > 0 && grab(keyboardResults) === "60/60/100" && backOnStart);
     await page.close();
 
-    // F18 — portability: decided at the end, from the results of all the other tests
+    // F18 — portability: decided at the end of the whole run, from the results in all three browsers
     // F19 — maintainability: change one cell of the CSV, no code
+    // Only the application is copied, not the tests or the installed test tool
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), "dtp-"));
-    fs.cpSync(PROJECT, copy, { recursive: true, filter: function (src) { return !src.includes(path.sep + ".git"); } });
+    ["index.html", "css", "src", "database", "assets"].forEach(function (name) {
+        fs.cpSync(path.join(PROJECT, name), path.join(copy, name), { recursive: true });
+    });
     const bankFile = path.join(copy, "database", "db.en.csv");
     const lines = fs.readFileSync(bankFile, "utf8").split("\n");
     const original = lines[1].split(",")[1];
@@ -391,9 +476,11 @@ async function runFunctional(browser, base) {
     fs.writeFileSync(bankFile, lines.join("\n"));
     const copyServer = await serve(copy, PORT + 1);
     page = await openApp(browser, "http://localhost:" + (PORT + 1));
-    // Play sessions until the edited question appears on screen
+    // Play sessions until the edited question appears on screen. One session
+    // shows it with a chance of 30 in 221; in 150 sessions it is missed only
+    // with a chance of 3 × 10^-10 (tools/random_test_odds.py)
     let found = false;
-    for (let s = 0; s < 40 && !found; s++) {
+    for (let s = 0; s < 150 && !found; s++) {
         await page.click("#start-btn");
         for (let i = 0; i < 30; i++) {
             if ((await page.textContent("#question-text")).startsWith("EDITED:")) { found = true; break; }
@@ -410,7 +497,30 @@ async function runFunctional(browser, base) {
         "edited text appears in the app; no source file changed",
         "edited question shown: " + found + "; source files changed: " + srcChanged, found && !srcChanged);
     await page.close();
+
+    // F28 — a quotation-mark mistake made while editing the built-in bank:
+    // the question on line 2 of the copy gets an opening quote that is never closed
+    lines[1] = lines[1].replace("EDITED: " + original, "\"" + original);
+    fs.writeFileSync(bankFile, lines.join("\n"));
+    page = await browser.newPage({ viewport: { width: 900, height: 1000 } });
+    await page.goto("http://localhost:" + (PORT + 1) + "/index.html");
+    // Wait until the app has said something about the bank, whatever it is
+    await page.waitForFunction(function () {
+        return !document.getElementById("load-status").classList.contains("hidden") ||
+               !document.getElementById("builtin-fallback").classList.contains("hidden");
+    }, null, { timeout: 10000 }).catch(function () {});
+    const builtinQuoteMsg = await page.textContent("#load-status");
+    const builtinQuoteClass = await page.getAttribute("#load-status", "class");
+    const downloadMsgShown = await page.isVisible("#builtin-status");
+    record("F28", "Reliability (quotes)", "In the copy of db.en.csv, put an opening quotation mark that is never closed on line 2, and open the app",
+        "red message naming line 2; Start disabled; no message about a failed download",
+        "\"" + builtinQuoteMsg.slice(0, 77) + "…\"; " + (builtinQuoteClass.includes("red") ? "red" : "not red") + "; Start " +
+            (await page.isEnabled("#start-btn") ? "enabled" : "disabled") + "; download message shown: " + downloadMsgShown,
+        builtinQuoteMsg.startsWith("Line 2 of the file has a quotation mark") && builtinQuoteClass.includes("red") &&
+        !(await page.isEnabled("#start-btn")) && !downloadMsgShown);
+    await page.close();
     copyServer.close();
+    fs.rmSync(copy, { recursive: true, force: true });
 
     // F20 — history and practising mistakes (extension of CfS 7)
     page = await openApp(browser, base);
@@ -494,20 +604,91 @@ async function runFunctional(browser, base) {
     // F23 — ending a session early
     page = await openApp(browser, base);
     await page.click("#start-btn");
-    for (let i = 0; i < 3; i++) { await page.click("#answer-buttons button >> nth=0"); await next(page); }
+    // The points available for the three questions are read from their difficulty labels
+    let pointsAnswered = 0;
+    for (let i = 0; i < 3; i++) {
+        pointsAnswered += { Easy: 1, Medium: 2, Hard: 3 }[(await page.textContent("#difficulty-badge")).trim()];
+        await page.click("#answer-buttons button >> nth=0");
+        await next(page);
+    }
     await page.click("#quit-btn");
     const early = await resultsText(page);
-    record("F23", "CfS 7 (end early)", "Answer 3 questions, then \"End session early\"", "\"Session Ended\"; results cover the 3 answered questions",
-        early.includes("Session Ended") + "; \"Ended after 3 of 30\": " + early.includes("Ended after 3 of 30"),
-        early.includes("Session Ended") && early.includes("Ended after 3 of 30"));
+    const earlyMax = parseInt((early.match(/out of (\d+) possible points/) || [])[1]);
+    record("F23", "CfS 7 (end early)", "Answer 3 questions, then \"End session early\"",
+        "\"Session Ended\"; \"Ended after 3 of 30\"; the score is out of the points of the 3 answered questions only",
+        early.includes("Session Ended") + "; \"Ended after 3 of 30\": " + early.includes("Ended after 3 of 30") +
+            "; out of " + earlyMax + " points, the 3 questions were worth " + pointsAnswered,
+        early.includes("Session Ended") && early.includes("Ended after 3 of 30") && earlyMax === pointsAnswered);
+    await page.close();
+
+    // F25 — question ids that are repeated or missing
+    page = await openApp(browser, base);
+    const idMsg = await uploadBank(page, "duplicate_ids.csv");
+    const idClass = await page.getAttribute("#load-status", "class");
+    record("F25", "CfS 1 (ids)", "Upload duplicate_ids.csv (8 rows with their own id, 2 rows repeating an id, 1 row without an id)",
+        "8 loaded, 3 skipped, 2 repeated ids reported, in amber; session can start",
+        "\"" + idMsg + "\"; " + (idClass.includes("yellow") ? "amber" : "not amber") + "; Start " + (await page.isEnabled("#start-btn") ? "enabled" : "disabled"),
+        idMsg.includes("Loaded 8 valid questions.") && idMsg.includes("Skipped 3 invalid rows.") &&
+        idMsg.includes("Of these, rows that repeat an id already used: 2.") && idClass.includes("yellow") && await page.isEnabled("#start-btn"));
+
+    // F26 — a quotation mark that is never closed
+    const quoteMsg = await chooseAnotherBank(page, "unclosed_quote.csv");
+    const quoteClass = await page.getAttribute("#load-status", "class");
+    const quoteStart = await page.isEnabled("#start-btn");
+    const retryAfterQuote = await chooseAnotherBank(page, "small_10.csv");
+    record("F26", "Reliability (quotes)", "Upload unclosed_quote.csv (the quote opened on line 4 is never closed), then a valid file",
+        "red message naming line 4; Start disabled; the valid file then loads",
+        "\"" + (quoteMsg.length > 80 ? quoteMsg.slice(0, 77) + "…" : quoteMsg) + "\"; " + (quoteClass.includes("red") ? "red" : "not red") + "; Start " + (quoteStart ? "enabled" : "disabled") +
+            "; retry: Start " + (await page.isEnabled("#start-btn") ? "enabled" : "disabled"),
+        quoteMsg.startsWith("Line 4 of the file has a quotation mark") && quoteClass.includes("red") && !quoteStart &&
+        retryAfterQuote.startsWith("Loaded 10 valid questions.") && await page.isEnabled("#start-btn"));
+    await page.close();
+
+    // F27 — no server at all: index.html opened straight from the disk.
+    // Browsers refuse fetch() from a file:// page, so the built-in bank
+    // cannot load by itself; the app must say so and offer the file picker.
+    page = await browser.newPage({ viewport: { width: 900, height: 1000 } });
+    page.on("dialog", function (d) { d.accept(); });
+    await page.goto(url.pathToFileURL(path.join(PROJECT, "index.html")).href);
+    await page.waitForFunction(function () {
+        return !document.getElementById("builtin-fallback").classList.contains("hidden") ||
+               !document.getElementById("load-status").classList.contains("hidden");
+    });
+    const loadedAlone = await page.isVisible("#load-status");
+    const fallbackText = loadedAlone ? "" : await page.textContent("#builtin-status");
+    if (!loadedAlone) {
+        await page.setInputFiles("#builtin-csv-input", path.join(PROJECT, "database", "db.en.csv"));
+        await page.waitForFunction(function () { return document.getElementById("load-status").textContent.includes("Loaded"); });
+    }
+    const diskStatus = await page.textContent("#load-status");
+    const storageWarning = await page.isVisible("#storage-warning");
+    await page.click("#start-btn");
+    await page.click("#answer-buttons button >> nth=0");
+    const diskFeedback = await page.isVisible("#feedback-area");
+    await page.click("#quit-btn");                    // end early, so the one answer is stored
+    await resultsText(page);
+    await page.click("#results-history-btn");       // the session must be listed in the history
+    const diskSaved = !storageWarning && /[01]\/1 correct/.test(await page.textContent("#screen-history"));
+    record("F27", "Reliability (no server)", "Open index.html straight from the disk (file://, no http server); if the bank does not load, select database/db.en.csv in the picker that is offered; answer a question and end the session",
+        "the app explains that the bank could not load by itself and offers a file picker (or loads it); then 221 questions load, a question can be answered and the session appears in the history",
+        (loadedAlone ? "bank loaded by itself" : "picker offered: \"" + fallbackText.trim().slice(0, 58) + "…\"") +
+            "; then \"" + diskStatus + "\"; feedback shown: " + diskFeedback + "; session listed in the history: " + diskSaved,
+        (loadedAlone || fallbackText.includes("could not be loaded automatically")) && diskStatus === "Loaded 221 valid questions." && diskFeedback && diskSaved);
     await page.close();
 }
 
 
-(async function main() {
-    const server = await serve(PROJECT, PORT);
-    const base = "http://localhost:" + PORT;
-    const browser = await chromium.launch();
+// Runs the structural page and the functional tests in one browser
+async function runBrowser(engine, base) {
+    functional = [];
+    measurements = {};
+    // The test build of Firefox lets a page opened from the disk read other
+    // files; the Firefox that users install does not. The setting is put
+    // back to that default so that F27 shows what a user would see.
+    const browser = await playwright[engine].launch(engine === "firefox"
+        ? { firefoxUserPrefs: { "security.fileuri.strict_origin_policy": true } } : {});
+    const name = ENGINES[engine] + " " + browser.version();
+    console.log("\n===== " + name + " =====");
 
     // Structural tests: wait until test.html reports that it has finished
     const page = await browser.newPage();
@@ -515,38 +696,108 @@ async function runFunctional(browser, base) {
     await page.waitForFunction(function () { return window.testsFinished === true; }, null, { timeout: 120000 });
     const structural = await page.evaluate(function () { return window.testResults; });
     structural.forEach(function (r) { console.log((r.pass ? "PASS " : "FAIL ") + r.id + " " + r.fn + " — " + r.actual); });
-    await page.screenshot({ path: path.join(__dirname, "structural_results.png"), fullPage: true });
+    if (completeRun) {
+        await page.screenshot({ path: path.join(__dirname, "structural_results" + (engine === "chromium" ? "" : "_" + engine) + ".png"), fullPage: true });
+    }
     await page.close();
 
-    if (!process.argv.includes("--structural-only")) {
-        await runFunctional(browser, base);
-        // F18 passes only if every other test ran successfully in this browser
-        const others = functional.filter(function (r) { return r.id !== "F18"; });
-        const failed = others.filter(function (r) { return !r.pass; }).map(function (r) { return r.id; })
-            .concat(structural.filter(function (r) { return !r.pass; }).map(function (r) { return r.id; }));
-        record("F18", "Portability", "Run every other test in Chromium " + browser.version() + " (the engine also used by Chrome and Edge), with no installation and no server-side code",
-            "all other structural and functional tests pass",
-            failed.length === 0 ? "all " + (others.length + structural.length) + " other tests passed in Chromium " + browser.version() : "failed: " + failed.join(", "),
-            failed.length === 0);
+    if (!args.includes("--structural-only")) {
+        try {
+            await runFunctional(browser, base);
+        } catch (e) {
+            // A test that cannot even finish is a failure, not a reason to lose the other results
+            record("ERR", "test runner", "-", "no error", String(e.message).split("\n")[0], false);
+        }
     }
+    await browser.close();
+
+    const failed = structural.concat(functional).filter(function (r) { return !r.pass; }).map(function (r) { return r.id; });
+    return { engine: engine, name: name, structural: structural, functional: functional, measurements: measurements, failed: failed };
+}
+
+// Only a run of all tests in all three browsers replaces the saved results
+const completeRun = engines.length === Object.keys(ENGINES).length && !args.includes("--structural-only");
+
+(async function main() {
+    const server = await serve(PROJECT, PORT);
+    const base = "http://localhost:" + PORT;
+
+    const runs = [];
+    for (const engine of engines) {
+        try {
+            runs.push(await runBrowser(engine, base));
+        } catch (e) {
+            console.log("\n" + ENGINES[engine] + " could not be started: " + String(e.message).split("\n")[0]);
+            console.log("Install it with: npx playwright install " + engine);
+            runs.push({ engine: engine, name: ENGINES[engine] + " (not installed)", structural: [], functional: [], measurements: {}, failed: ["not run"] });
+        }
+    }
+
+    // The first browser's results fill the tables of the report
+    const first = runs[0];
+    functional = first.functional;
+
+    if (completeRun) {
+        // F18 passes only if every other test passed in all three browser engines
+        const perBrowser = runs.map(function (r) {
+            const count = r.structural.length + r.functional.length;
+            return r.name + ": " + (r.failed.length === 0 ? "all " + count + " passed" : "failed " + r.failed.join(", "));
+        });
+        const allThree = Object.keys(ENGINES).every(function (e) {
+            return runs.some(function (r) { return r.engine === e && r.failed.length === 0 && r.structural.length > 0; });
+        });
+        record("F18", "Portability", "Run every other test in Chromium (the engine of Chrome and Edge), Firefox and WebKit (the engine of Safari), with no installation and no server-side code",
+            "all other structural and functional tests pass in all three browsers",
+            perBrowser.join("; "), allThree);
+    }
+
+    // Which version of the program was tested, when the folder is a git repository
+    let commit = "";
+    try {
+        const git = function (command) {
+            return require("child_process").execSync("git " + command, { cwd: PROJECT, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+        };
+        commit = git("rev-parse --short HEAD");
+        if (git("status --porcelain -- index.html src css database") !== "") commit += " + changes not yet committed";
+    } catch (e) {}
 
     const summary = {
         date: new Date().toISOString(),
-        browser: "Chromium " + browser.version(),
+        // Everything needed to repeat the run and to compare the times measured
         platform: os.platform() + " " + os.release(),
-        structural: structural,
-        functional: functional
+        cpu: os.cpus()[0].model + " × " + os.cpus().length,
+        node: process.version,
+        playwright: require("playwright/package.json").version,
+        commit: commit,
+        browser: first.name,
+        structural: first.structural,
+        functional: first.functional,
+        browsers: runs.map(function (r) {
+            return { engine: r.engine, name: r.name,
+                     structuralPassed: r.structural.filter(function (x) { return x.pass; }).length, structuralTotal: r.structural.length,
+                     functionalPassed: r.functional.filter(function (x) { return x.pass && x.id !== "F18"; }).length,
+                     functionalTotal: r.functional.filter(function (x) { return x.id !== "F18"; }).length,
+                     failed: r.failed, measurements: r.measurements,
+                     // actual results of every test in this browser, for comparison
+                     actual: r.structural.concat(r.functional).reduce(function (all, x) { all[x.id] = x.actual; return all; }, {}) };
+        })
     };
-    if (!process.argv.includes("--structural-only")) {
+    if (completeRun) {
         fs.writeFileSync(path.join(__dirname, "results.json"), JSON.stringify(summary, null, 2));
+    } else {
+        console.log("\nPartial run: tests/results.json and the screenshots were left as they were, and F18 (all three browsers) was not judged.");
     }
 
-    const sPass = structural.filter(function (r) { return r.pass; }).length;
-    const fPass = functional.filter(function (r) { return r.pass; }).length;
-    console.log("\nStructural: " + sPass + "/" + structural.length + " passed");
-    console.log("Functional: " + fPass + "/" + functional.length + " passed");
+    console.log("\n===== Summary =====");
+    summary.browsers.forEach(function (b) {
+        console.log(b.name + ": structural " + b.structuralPassed + "/" + b.structuralTotal +
+                    ", functional " + b.functionalPassed + "/" + b.functionalTotal +
+                    (b.failed.length ? "  FAILED: " + b.failed.join(", ") : ""));
+    });
+    const f18 = first.functional.filter(function (r) { return r.id === "F18"; })[0];
+    if (f18) console.log("F18 portability: " + (f18.pass ? "PASS" : "FAIL"));
 
-    await browser.close();
     server.close();
-    process.exit(sPass === structural.length && fPass === functional.length ? 0 : 1);
+    const allPassed = runs.every(function (r) { return r.failed.length === 0; }) && (!f18 || f18.pass);
+    process.exit(allPassed ? 0 : 1);
 })();

@@ -1,0 +1,67 @@
+All tests run in Chromium against commit d627afb (the code before the changes made after the teacher's feedback)
+PASS S1 parseCSV() — 3 questions, skipped 0, text 1 = "If a road is wet, icy or snowy, what must you do?"
+PASS S2 parseCSV() — identical
+PASS S3 parseCSV() — header only: 0/0; no final newline: 3 questions
+PASS S4 parseCSV() — The sign "Cyclists" warns of what?
+PASS S5 parseCSV() — {"questions":[],"skipped":0}
+PASS S6 isValidQuestion() — true, true
+PASS S7 isValidQuestion() — true
+PASS S8 isValidQuestion() — false, false, false, false, false, false, false
+PASS S9 shuffle() — 221 ids, same members: true, original unchanged: true
+PASS S10 shuffle() — 123: 10009, 132: 10011, 213: 10111, 231: 9933, 312: 10063, 321: 9873
+PASS S11 shuffle() — [] and ["x"]
+PASS S12 startSession() — 30 questions, 30 unique ids
+PASS S13 startSession() — 10, 30, 30
+PASS S14 startSession() — 0, 0, 0, 0, 0, 0, 0
+PASS S15 handleAnswer() — rises: 1, 2, 3; correctCount 3; diffStats correct 1/1/1
+PASS S16 handleAnswer() — score 0; incorrectCount 1; total 1, correct 0
+PASS S17 handleAnswer() — score 3, correctCount 1, answers stored 1
+PASS S18 keydown listener — A→1, b→2, C→3, d→4
+PASS S19 keydown listener — answered false, answers 0
+PASS S20 keydown listener — index 0 → 1; answers after key on results: 1
+PASS S21 formatTime() — 1:15; 0:00
+PASS S22 formatTime() — 0:59, 1:00, 60:00
+PASS S23 stopTimer() — no error; elapsedSeconds 0
+PASS S24 getMaxScore(), showResults() — score 42, maxScore 60, screen: out of 60 possible points (70%)
+PASS S25 showResults() — true, true, true
+PASS S26 getMaxScore(), quitSession() — no error; maxScore 0; sessions saved 6 → 6
+PASS S27 saveSessionRecord(), loadHistory() — score 42, maxScore 60, percent 70, answers 30
+PASS S28 readJSON(), loadHistory() — []
+PASS S29 getWeakQuestions() — 1 2/2; 2 2/4; 3 1/1
+PASS S30 saveHistory() — returned true; kept 6 sessions, newest s99
+PASS S31 importAllData() — first 2, second 0, non-JSON null
+FAIL S32 parseCSV() — 2 questions; quoteErrorLine undefined
+FAIL S33 parseCSV() — quoteErrorLine , , , , ; questions 1, 2, 2, 1, 1; correct file: 2 questions, quoteErrorLine undefined; semicolon file: 0 questions, quoteErrorLine undefined
+FAIL S34 parseCSV(), isValidQuestion() — 11 questions, 9 different ids; first rows kept: true; skipped 0, duplicates undefined
+FAIL S35 shuffle() — a c e d b; again: d c b a e
+FAIL S36 stopTimer() — 7, 7, 0, 59 seconds; 0:59
+PASS F1 — "Loaded 221 valid questions."; green; Start enabled
+PASS F2 — "Loaded 7 valid questions. Skipped 3 invalid rows. None of these questions use a picture."; Start enabled
+PASS F3 — 30 questions, 30 unique; "Question 1 of 30" … "Question 30 of 30"
+PASS F4 — 20 different first questions in 20 sessions
+PASS F5 — "Question 1 of 10", 10 questions played, results shown: true
+PASS F6 — Easy +1, Medium +2, Hard +3
+PASS F7 — "✗ Incorrect"; chosen red, correct green, locked: true
+PASS F8 — "✓ Correct!"; green; explanation visible: true
+PASS F9 — 60/60 (100%); 30/60 (50%)
+FAIL F10 — start 0:00; app 0:07, measured 7.78 s
+PASS F11 — timer visible: false; time row: false
+PASS F12 — score 40 of 60 (67%); correct 20 + incorrect 10; Easy 7/10 (70%), Medium 6/10 (60%), Hard 7/10 (70%)
+PASS F13 — "Question 1 of 30", score 0, timer 0:00, not reloaded: true
+PASS F14 — load ×10: median 26.5 ms, slowest 30 ms; answer ×30: median 10.5 ms, slowest 12.0 ms
+PASS F15 — Start ready after 96 ms; 1 click to start; visible on every question: true
+PASS F16 — "No valid questions found. Please check the CSV file format." (Start disabled); header only: Start disabled; retry: "Loaded 10 valid questions. None of these questions use a picture."
+PASS F17 — Start reached with Tab: true; results "60/60/100"; Start New Session reached with Tab: true; start screen shown again: true
+PASS F19 — edited question shown: true; source files changed: false
+FAIL F28 — "…"; not red; Start disabled; download message shown: true
+PASS F20 — history shows session: true; button "Practise my mistakes (10)"; drill 10 questions, all previously missed: true
+PASS F21 — "Loaded 3 valid questions. 1 images not found among the selected files: missing.jpg."; picture shown: true
+PASS F22 — "Įkelta tinkamų klausimų: 221."; Start button "Pradėti testą"
+PASS F24 — screens shown at start: 1; status "Loaded 221 valid questions."; feedback shown: true
+PASS F23 — true; "Ended after 3 of 30": true; out of 5 points, the 3 questions were worth 5
+FAIL F25 — "Loaded 11 valid questions. None of these questions use a picture."; not amber; Start enabled
+FAIL F26 — "Loaded 2 valid questions. Skipped 1 invalid rows. None of these questions use…"; not red; Start enabled; retry: Start enabled
+PASS F27 — picker offered: "The built-in bank could not be loaded automatically. This …"; then "Loaded 221 valid questions."; feedback shown: true; session listed in the history: true
+
+Chromium 158.0.8127.36: structural 31/36, functional 23/27  FAILED: S32, S33, S34, S35, S36, F10, F28, F25, F26
+F18 is not judged in a run of one browser.

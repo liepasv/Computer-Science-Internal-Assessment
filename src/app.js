@@ -175,6 +175,15 @@ document.getElementById("builtin-csv-input").addEventListener("change", function
 // The user's own question file
 document.getElementById("custom-csv-input").addEventListener("change", refreshCustomBank);
 
+// A browser reports a chosen file only when the choice has changed, so
+// choosing the same file again after correcting it would do nothing.
+// Forgetting the earlier choice whenever a picker is opened avoids that.
+["builtin-csv-input", "custom-csv-input"].forEach(function (id) {
+    document.getElementById(id).addEventListener("click", function (e) {
+        e.target.value = "";
+    });
+});
+
 // The user's own images. The report is rebuilt because the questions may
 // already be loaded, in which case we can say what is still missing.
 document.getElementById("custom-images-input").addEventListener("change", function (e) {

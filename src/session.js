@@ -6,10 +6,14 @@
 
 // Randomly shuffles an array without modifying the original.
 // Uses the Fisher-Yates algorithm for true, unbiased randomness.
-function shuffle(array) {
+// random is the source of random numbers from 0 up to (not including) 1.
+// The app never passes it, so Math.random is used; a test can pass its
+// own fixed sequence to get an order that can be checked by hand.
+function shuffle(array, random) {
+    const next = random || Math.random;
     const arr = [...array]; // copy so we don't modify the original
     for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(next() * (i + 1));
         // Swap elements at positions i and j
         [arr[i], arr[j]] = [arr[j], arr[i]];
     }
@@ -22,18 +26,20 @@ function startTimer() {
     timerInterval = setInterval(updateTimerDisplay, 1000);
 }
 
-// Stops the timer and saves the total elapsed seconds
+// Stops the timer and saves the elapsed time, rounded to the nearest
+// second (7.5 s and above is reported as 8 s, anything below as 7 s)
 function stopTimer() {
     if (timerInterval) {
         clearInterval(timerInterval);
         timerInterval = null;
     }
     if (startTime) {
-        elapsedSeconds = Math.floor((Date.now() - startTime) / 1000);
+        elapsedSeconds = Math.round((Date.now() - startTime) / 1000);
     }
 }
 
-// Updates the visible timer display every second
+// Updates the visible timer display every second. A running clock shows
+// the seconds that have fully passed, so this one rounds down.
 function updateTimerDisplay() {
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     document.getElementById("timer-display").textContent = formatTime(elapsed);

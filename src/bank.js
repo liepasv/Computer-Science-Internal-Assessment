@@ -78,7 +78,11 @@ function applyParsedBank(result, bank, extra) {
     if (!result || result.questions.length === 0) {
         questions = [];
         currentBank = null;
-        statusEl.textContent = t("bank.noValid");
+        // A quotation-mark mistake is reported with its line, so the user
+        // can find it; any other empty result gets the general message
+        statusEl.textContent = result && result.quoteErrorLine
+            ? t("bank.quoteError", { n: result.quoteErrorLine })
+            : t("bank.noValid");
         statusEl.className = "mb-5 text-sm rounded-xl px-4 py-3 bg-red-50 text-red-700";
         document.getElementById("start-btn").disabled = true;
         refreshStartScreen();
@@ -95,6 +99,9 @@ function applyParsedBank(result, bank, extra) {
     let warn = result.skipped > 0;
     if (result.skipped > 0) {
         message += " " + t("bank.skipped", { n: result.skipped });
+    }
+    if (result.duplicates > 0) {
+        message += " " + t("bank.duplicateIds", { n: result.duplicates });
     }
     if (extra && extra.text) {
         message += " " + extra.text;
@@ -139,6 +146,15 @@ function loadBuiltinBank() {
         })
         .then(function (text) {
             const result = parseCSV(text);
+
+            // A quotation-mark mistake in the built-in bank is reported with
+            // its line, exactly as it is for a user's own file
+            if (result && result.quoteErrorLine) {
+                statusEl.classList.add("hidden");
+                applyParsedBank(result, BUILTIN_BANK, null);
+                return;
+            }
+
             if (!result || result.questions.length === 0) throw new Error("empty bank");
 
             // The count is reported once, by applyParsedBank; this panel
@@ -218,10 +234,17 @@ function describeImageCoverage(questionList) {
     return { text: t("bank.missingPictures", { n: missing.length, list: shown }), warn: true };
 }
 
+// The user's own question file that was chosen last
+let customCsvFile = null;
+
 // Re-reads the custom CSV and images together. Either can be picked
 // first, so the report is rebuilt whenever one of them changes.
 function refreshCustomBank() {
-    const csvFile = document.getElementById("custom-csv-input").files[0];
+    // The picker forgets its file each time it is opened (see app.js), so
+    // the last file that was really chosen is remembered here
+    const picked = document.getElementById("custom-csv-input").files[0];
+    if (picked) customCsvFile = picked;
+    const csvFile = customCsvFile;
 
     if (!csvFile) {
         // Images picked but no questions yet — say so instead of staying silent

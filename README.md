@@ -14,9 +14,18 @@ Serve the folder over http and open the address it prints:
 python3 -m http.server 8000
 ```
 
-Opening `index.html` straight from disk mostly works, but the browser then
-blocks the automatic loading of the built-in question bank and may also block
-local storage, so results would not be saved.
+The server runs on the same computer and nothing is sent anywhere else: the
+app works with the internet switched off. It is needed only because browsers
+do not let a page that was opened as a file read other files by itself.
+
+Opening `index.html` straight from disk therefore still works, but Chrome,
+Edge and Safari block the automatic loading of the built-in question bank;
+the app then explains this and offers a button to select
+`database/db.en.csv` or `database/db.lt.csv` by hand. Results saved that way
+are kept separately from those saved through the server, because the browser
+treats the two addresses as different sites. For the same reason the history
+saved on port 8000 is not shown on another port, and each browser on each
+device has its own: use Export and Import on the history screen to move it.
 
 ## Question banks
 
@@ -64,7 +73,19 @@ tools/          test-data and English-bank build scripts
 ## Tests
 
 ```
-python3 tools/make_test_data.py   # rebuild the test CSV files
-node tests/run_tests.js           # run all tests (needs the playwright package)
-node tools/record_video.js out/   # record the demonstration video (.webm)
+npm install                                      # once: installs the test tool (Playwright)
+npx playwright install chromium firefox webkit   # once: downloads the three browsers
+npm test                                         # all tests in Chromium, Firefox and WebKit
+```
+
+Node.js 20 or newer is needed for the tests only, not for the app.
+
+See `tests/README.md` for what the tests are and how to run the structural
+tests in any browser without Node.js. Other tools:
+
+```
+python3 tools/make_test_data.py    # rebuild the test CSV files
+python3 tools/random_test_odds.py  # chance that a test of randomness fails by accident
+node tools/measure_storage.js      # localStorage limit and size of a stored session
+node tools/record_video.js out/    # record the demonstration video (.webm)
 ```

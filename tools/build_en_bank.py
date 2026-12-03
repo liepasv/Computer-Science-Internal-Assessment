@@ -93,7 +93,9 @@ def build():
             print("   ... and %d more" % (len(problems) - 20))
         return False
 
-    with open(OUT, "w", encoding="utf-8", newline="\r\n") as f:
+    # newline="" lets the csv module write its own line endings; any other
+    # value would add a second carriage return to the end of every record
+    with open(OUT, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
         writer.writerow(HEADER)
         writer.writerows(rows)

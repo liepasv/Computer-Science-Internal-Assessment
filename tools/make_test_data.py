@@ -40,6 +40,13 @@ def write(name, rows, header=True, line_end="\n", final_newline=True):
             f.truncate()
 
 
+def write_raw(name, lines):
+    """Writes lines exactly as given. Used for files that must contain a
+    mistake, which the csv module would otherwise repair."""
+    with open(os.path.join(OUT, name), "w", encoding="utf-8", newline="") as f:
+        f.write("\n".join([",".join(HEADER)] + lines) + "\n")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
 
@@ -84,6 +91,26 @@ def main():
     os.makedirs(img_dir, exist_ok=True)
     shutil.copyfile(os.path.join(ROOT, "assets", "2.jpg"), os.path.join(img_dir, "sign1.jpg"))
     shutil.copyfile(os.path.join(ROOT, "assets", "5.jpg"), os.path.join(img_dir, "sign2.jpg"))
+
+    # Question ids: 8 rows with an id of their own, then two rows that
+    # repeat the ids 2 and 5 with a different question, and one row
+    # without an id -> 8 questions loaded, 3 rows skipped, 2 of them duplicates
+    ids = [row(i, (i - 1) % 3 + 1) for i in range(1, 9)]
+    ids.append(row(2, 1, text="A second question that uses id 2?"))
+    ids.append(row(5, 2, text="A second question that uses id 5?"))
+    no_id = row(9, 3, text="A question without an id?")
+    no_id[0] = ""
+    ids.append(no_id)
+    write("duplicate_ids.csv", ids)
+
+    # Quotation-mark mistake. Line 1 is the header, so question 3 is on
+    # line 4: its text opens a quote that is never closed. Question 5 on
+    # line 6 is quoted correctly, to show that the line reported is the
+    # one with the mistake and not a later one.
+    lines = [",".join(row(i, (i - 1) % 3 + 1)) for i in range(1, 6)]
+    lines[2] = lines[2].replace("Test question 3?", '"Test question 3?')
+    lines[4] = lines[4].replace("Test question 5?", '"Test question 5, with a comma?"')
+    write_raw("unclosed_quote.csv", lines)
 
     # Error handling: a completely empty file and a header with no rows
     open(os.path.join(OUT, "empty.csv"), "w").close()

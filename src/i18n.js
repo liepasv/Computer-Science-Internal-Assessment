@@ -49,7 +49,12 @@ const TRANSLATIONS = {
         // ----- question bank loading -----
         "bank.loaded": "Loaded {n} valid questions.",
         "bank.skipped": "Skipped {n} invalid rows.",
+        "bank.duplicateIds": "Of these, rows that repeat an id already used: {n}.",
         "bank.noValid": "No valid questions found. Please check the CSV file format.",
+        "bank.quoteError": "Line {n} of the file has a quotation mark that is not closed or is in the wrong " +
+                           "place, so nothing was loaded. A field that contains quotation marks must begin " +
+                           "and end with one, and each mark inside it is written twice. Correct that line " +
+                           "and select the file again.",
         "bank.readError": "Could not read the file. Please try again.",
         "bank.builtinFailed": "The built-in bank could not be loaded automatically. This happens when the page " +
                               "is opened directly from a file — serve the folder over http " +
@@ -177,7 +182,12 @@ const TRANSLATIONS = {
         // ----- klausimų banko įkėlimas -----
         "bank.loaded": "Įkelta tinkamų klausimų: {n}.",
         "bank.skipped": "Praleista netinkamų eilučių: {n}.",
+        "bank.duplicateIds": "Iš jų kartoja jau panaudotą id: {n}.",
         "bank.noValid": "Tinkamų klausimų nerasta. Patikrinkite CSV failo formatą.",
+        "bank.quoteError": "Failo {n} eilutėje kabutės neuždarytos arba parašytos ne vietoje, todėl klausimai " +
+                           "neįkelti. Laukas, kuriame yra kabučių, turi prasidėti ir baigtis kabutėmis, o " +
+                           "kabutės jo viduje rašomos dvigubai. Pataisykite šią eilutę ir pasirinkite failą " +
+                           "iš naujo.",
         "bank.readError": "Nepavyko perskaityti failo. Bandykite dar kartą.",
         "bank.builtinFailed": "Įmontuoto banko nepavyko įkelti automatiškai. Taip nutinka, kai puslapis " +
                               "atidaromas tiesiai iš failo — paleiskite aplanką per http " +

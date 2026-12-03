@@ -17,6 +17,7 @@
 <body>
     <h1>Structural (white-box) tests</h1>
     <p id="summary">Running…</p>
+    <p id="environment"></p>
     <table>
         <thead>
             <tr><th>No.</th><th>Function</th><th>Type</th><th>Test data</th><th>Expected</th><th>Actual</th><th>Result</th></tr>
@@ -136,6 +137,50 @@ async function runTests() {
         threw ? "exception thrown" : JSON.stringify(empty),
         !threw && empty.questions.length === 0 && empty.skipped === 0);
 
+    // Quotation marks that do not match: the file is refused and the line
+    // of the mistake is returned
+    const unclosed = app("parseCSV")(await readData("unclosed_quote.csv"));
+    record("S32", "parseCSV()", "Invalid", "unclosed_quote.csv: the quote opened on line 4 is never closed; line 6 is quoted correctly",
+        "0 questions; quoteErrorLine 4",
+        unclosed.questions.length + " questions; quoteErrorLine " + unclosed.quoteErrorLine,
+        unclosed.questions.length === 0 && unclosed.quoteErrorLine === 4);
+
+    const header = "id,question,option_a,option_b,option_c,option_d,correct,difficulty,explanation,picture\n";
+    const rest = ",A,B,C,D,1,1,,\n";
+    const quoteCases = [
+        header + "1,Fine?" + rest + "2,No opening quote\"" + rest,          // line 3
+        header + "1,\"Closed too early\" here?" + rest + "2,Fine?" + rest,   // line 2
+        header + "1,Fine?" + rest + "2,Fine?" + rest + "3,\"Open at the end of the file", // line 4
+        // the lines of a field that runs over two lines, and blank lines, are counted too
+        header + "1,\"Line one\nline two\"" + rest + "2,No opening quote\"" + rest,   // line 4
+        header + "1,Fine?" + rest + "\n" + "2,\"Never closed" + rest               // line 4
+    ].map(function (text) { return app("parseCSV")(text); });
+    const balanced = app("parseCSV")(header + "1,\"Quoted, with a comma\"" + rest + "2,\"Line one\nline two\"" + rest);
+    // A file separated by semicolons is not a bank at all; its quotes are not judged
+    const semicolons = app("parseCSV")((header + "1;\"Quoted; text\";A;B;C;D;1;1;;\n").replace(/,/g, ";"));
+    record("S33", "parseCSV()", "Invalid",
+        "opening quote missing on line 3; text after a closing quote on line 2; quote still open at the end of the file (line 4); a mistake after a two-line field (line 4) and after a blank line (line 4); then a correctly quoted file and a file separated by semicolons",
+        "quoteErrorLine 3, 2, 4, 4, 4, each with 0 questions; correct file: 2 questions, quoteErrorLine 0; semicolon file: 0 questions, quoteErrorLine 0",
+        "quoteErrorLine " + quoteCases.map(function (c) { return c.quoteErrorLine; }).join(", ") +
+            "; questions " + quoteCases.map(function (c) { return c.questions.length; }).join(", ") +
+            "; correct file: " + balanced.questions.length + " questions, quoteErrorLine " + balanced.quoteErrorLine +
+            "; semicolon file: " + semicolons.questions.length + " questions, quoteErrorLine " + semicolons.quoteErrorLine,
+        quoteCases.map(function (c) { return c.quoteErrorLine; }).join() === "3,2,4,4,4" &&
+        quoteCases.every(function (c) { return c.questions.length === 0; }) &&
+        balanced.questions.length === 2 && balanced.quoteErrorLine === 0 &&
+        semicolons.questions.length === 0 && semicolons.quoteErrorLine === 0);
+
+    // Question ids must be present and must not repeat
+    const dup = app("parseCSV")(await readData("duplicate_ids.csv"));
+    const keptIds = dup.questions.map(function (q) { return q.id; });
+    const keptFirst = dup.questions[1].text === "Test question 2?" && dup.questions[4].text === "Test question 5?";
+    record("S34", "parseCSV(), isValidQuestion()", "Invalid",
+        "duplicate_ids.csv: ids 1–8, then ids 2 and 5 used again, then a row with no id",
+        "8 questions with 8 different ids; first row of each id kept; skipped 3, duplicates 2",
+        dup.questions.length + " questions, " + new Set(keptIds).size + " different ids; first rows kept: " + keptFirst +
+            "; skipped " + dup.skipped + ", duplicates " + dup.duplicates,
+        dup.questions.length === 8 && new Set(keptIds).size === 8 && keptFirst && dup.skipped === 3 && dup.duplicates === 2);
+
     // ----- isValidQuestion() -----
     const valid = app("isValidQuestion");
     const base = function (changes) { return Object.assign(makeQuestion(1, 1), changes); };
@@ -173,15 +218,34 @@ async function runTests() {
     }
     const values = Object.values(counts);
     const minCount = Math.min.apply(null, values), maxCount = Math.max.apply(null, values);
-    record("S10", "shuffle()", "Valid", "shuffle [1, 2, 3] 60,000 times and count the 6 orders",
-        "all 6 orders appear, each 10,000 ± 3%",
+    // Each count is binomial (n = 60,000, p = 1/6): mean 10,000, standard
+    // deviation 91. The tolerance of 500 is 5.5 standard deviations, so a
+    // fair shuffle fails this test by chance less than once in a million runs.
+    record("S10", "shuffle()", "Valid", "shuffle [1, 2, 3] 60,000 times and count the 6 orders (each count is binomial: mean 10,000, standard deviation 91)",
+        "all 6 orders appear, each within 10,000 ± 500, which is 5.5 standard deviations: a fair shuffle fails by chance less than once in a million runs, while the biased shuffle of Technique 2 is thousands outside it",
         Object.keys(counts).sort().map(function (k) { return k + ": " + counts[k]; }).join(", "),
-        values.length === 6 && minCount >= 9700 && maxCount <= 10300);
+        values.length === 6 && minCount >= 9500 && maxCount <= 10500);
 
     const e1 = shuffle([]), e2 = shuffle(["x"]);
     record("S11", "shuffle()", "Extreme", "empty array []; one-element array [x]",
         "[] and [x], no error", JSON.stringify(e1) + " and " + JSON.stringify(e2),
         e1.length === 0 && e2.length === 1 && e2[0] === "x");
+
+    // A fixed sequence instead of Math.random(), so the order can be worked
+    // out by hand: 0.9 -> swap positions 4 and 4, 0.1 -> 3 and 0,
+    // 0.5 -> 2 and 1, 0.0 -> 1 and 0, which turns a b c d e into c d b a e
+    function fixedRandom() {
+        const values = [0.9, 0.1, 0.5, 0.0];
+        let used = 0;
+        return function () { return values[used++]; };
+    }
+    const letters = ["a", "b", "c", "d", "e"];
+    const fixedOnce = shuffle(letters, fixedRandom()).join(" ");
+    const fixedAgain = shuffle(letters, fixedRandom()).join(" ");
+    record("S35", "shuffle()", "Valid", "[a, b, c, d, e] with the random numbers fixed at 0.9, 0.1, 0.5, 0.0, run twice",
+        "c d b a e both times (order worked out by hand)",
+        fixedOnce + "; again: " + fixedAgain,
+        fixedOnce === "c d b a e" && fixedAgain === "c d b a e");
 
     // ----- startSession() -----
     useBank(bank);
@@ -299,6 +363,21 @@ async function runTests() {
         "no error; elapsedSeconds stays 0", (threw ? "error" : "no error") + "; elapsedSeconds " + elapsed,
         !threw && elapsed === 0);
 
+    // Rounding to the nearest second. The clock is replaced by a fixed
+    // value, so the elapsed time is exact and the boundary can be tested.
+    const realNow = w.Date.now;
+    const rounded = [7499, 7500, 400, 59600].map(function (ms) {
+        w.Date.now = function () { return 1000000 + ms; };
+        app("timerInterval = null; elapsedSeconds = 0; startTime = 1000000; stopTimer();");
+        return app("elapsedSeconds");
+    });
+    w.Date.now = realNow;
+    app("startTime = null; elapsedSeconds = 0;");
+    record("S36", "stopTimer()", "Extreme", "elapsed time fixed at 7,499 ms, 7,500 ms, 400 ms and 59,600 ms",
+        "7, 8, 0 and 60 seconds (nearest second; 60 is shown as 1:00)",
+        rounded.join(", ") + " seconds; " + formatTime(rounded[3]),
+        rounded.join() === "7,8,0,60" && formatTime(rounded[3]) === "1:00");
+
     // ----- Results functions -----
     // Planned answers on fixed_30.csv: every Hard and 6 Medium questions right,
     // everything else wrong -> 10 x 3 + 6 x 2 = 42 out of 60
@@ -413,8 +492,14 @@ async function runTests() {
 }
 
 function showResults() {
+    // Tests run in the order that suits their data; they are listed by number
+    const number = function (r) { return parseInt(r.id.slice(1)) || 9999; };
+    results.sort(function (a, b) { return number(a) - number(b); });
     const passed = results.filter(function (r) { return r.pass; }).length;
     document.getElementById("summary").textContent = passed + " of " + results.length + " structural tests passed.";
+    // The browser and the time of the run, so a screenshot of this page is
+    // complete evidence of a run in any browser, with no other tool needed
+    document.getElementById("environment").textContent = "Run on " + new Date().toLocaleString("en-GB") + " in: " + navigator.userAgent;
     document.getElementById("rows").innerHTML = results.map(function (r) {
         const cells = [r.id, r.fn, r.type, r.data, r.expected, r.actual];
         return "<tr>" + cells.map(function (c) {

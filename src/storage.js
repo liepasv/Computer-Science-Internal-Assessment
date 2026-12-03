@@ -11,8 +11,9 @@ const KEY_PROFILES = "dtp.profiles.v1";   // list of known profile names
 const KEY_ACTIVE   = "dtp.activeProfile.v1";
 const KEY_HISTORY  = "dtp.history.v1";    // real key is KEY_HISTORY + "." + profile
 
-// Keep at most this many sessions per profile. One session is roughly
-// 2-6 KB, so 100 sessions stay far below the ~5 MB localStorage limit.
+// Keep at most this many sessions per profile. One session needs about
+// 2,000 to 11,000 characters (tests/storage_limits.txt), so 100 sessions
+// use about a fifth, at most, of the 5 million characters a browser allows.
 const HISTORY_LIMIT = 100;
 
 // Longest text snippets stored with a mistake. Snippets let the review
